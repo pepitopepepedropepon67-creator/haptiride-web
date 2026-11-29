@@ -19,6 +19,7 @@
   /* ---------- Servicios externos (gratuitos, sin clave) ---------- */
   const URL_BUSQUEDA = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=pe&accept-language=es&q=';
   const URL_RUTA = 'https://routing.openstreetmap.de/routed-bike/route/v1/driving/';
+  const URL_CALLES = 'https://overpass-api.de/api/interpreter';
   const ORIGEN_PRUEBA = { lat: -12.12185, lng: -77.02990, nombre: 'Parque Kennedy, Miraflores' };
 
   // Recorrido de demostración (no depende de internet). Coordenadas aproximadas en Miraflores.
@@ -518,9 +519,13 @@
     const base = location.protocol === 'file:' ? ESRI : OSM;
     let capa = null, tieneTiles = false;
     function mostrarRespaldo() {
-      if (id !== 'mapa-nav' || !recorrido) return;
-      $('nota-mapa-respaldo').hidden = tieneTiles;
-      if (!tieneTiles) m.fitBounds(L.latLngBounds(recorrido.ruta.coords), { padding: [30, 30] });
+      if (id === 'mapa-nav' && recorrido) {
+        $('nota-mapa-respaldo').hidden = tieneTiles;
+        if (!tieneTiles) m.fitBounds(L.latLngBounds(recorrido.ruta.coords), { padding: [30, 30] });
+      } else if (id === 'mapa-plan') {
+        $('nota-mapa-plan').hidden = tieneTiles;
+        if (!tieneTiles && !$('nota-mapa-plan').textContent) $('nota-mapa-plan').textContent = 'No hay tiles del mapa base. Calcula la ruta con conexión para guardar calles reales cercanas y consultarlas offline.';
+      }
     }
     function cargarCapa(fuente, conAlternativa) {
       let fallos = 0;
@@ -726,6 +731,7 @@
       if (res.code !== 'Ok') { mostrarError('proveedor', res.code); return; }
       plan.rutas = res.routes.map(function (r, i) { return rutaDesdeOSRM(r, i, plan.destino.nombre); });
       plan.elegida = 0;
+      prepararCallesOffline(plan.rutas[0]);
       pintarAlternativas(); pintarPlan();
     }).catch(function (err) { if (solicitudId === calculoRutaId) mostrarError('proveedor', err.message); });
   }
@@ -766,6 +772,41 @@
       nombre: i === 0 ? 'Ruta recomendada' : 'Alternativa ' + i,
       destino: destinoNombre, coords: coords, maniobras: maniobras,
       distancia: r.distance, duracion: r.duration, fuente: 'osrm'
+    });
+  }
+
+  function prepararCallesOffline(ruta) {
+    if (!sistema.enLinea || !ruta || ruta.fuente !== 'osrm' || ruta.callesOffline) return;
+    const lats = ruta.coords.map(function (p) { return p[0]; });
+    const lngs = ruta.coords.map(function (p) { return p[1]; });
+    const margen = 0.0012;
+    const caja = (Math.min.apply(null, lats) - margen) + ',' + (Math.min.apply(null, lngs) - margen) + ',' + (Math.max.apply(null, lats) + margen) + ',' + (Math.max.apply(null, lngs) + margen);
+    const consulta = '[out:json][timeout:25];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|cycleway|track|path|pedestrian|footway)$"](' + caja + '););out geom;';
+    $('nota-mapa-plan').hidden = false;
+    $('nota-mapa-plan').textContent = 'Guardando calles reales cercanas a la ruta para uso sin conexión…';
+    fetch(URL_CALLES, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' }, body: 'data=' + encodeURIComponent(consulta) })
+      .then(function (response) { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); })
+      .then(function (data) {
+        if (!Array.isArray(data.elements)) throw new Error('Sin geometrías');
+        ruta.callesOffline = data.elements.filter(function (e) { return e.type === 'way' && Array.isArray(e.geometry) && e.geometry.length > 1; }).map(function (e) {
+          return { coords: e.geometry.map(function (p) { return [p.lat, p.lon]; }), tipo: e.tags && e.tags.highway, nombre: e.tags && e.tags.name || '' };
+        });
+        if (mapaPlan) pintarPlan();
+        $('nota-mapa-plan').hidden = false;
+        $('nota-mapa-plan').textContent = 'Calles reales guardadas para el corredor de esta ruta. No incluye cartografía fuera de la zona próxima al recorrido.';
+        if (recorrido && recorrido.ruta === ruta) persistirRecorrido(true);
+      }).catch(function () {
+        $('nota-mapa-plan').hidden = false;
+        $('nota-mapa-plan').textContent = 'No se pudieron guardar las calles offline. Vuelve a calcular esta ruta con conexión antes de salir.';
+      });
+  }
+
+  function dibujarCallesOffline(capa, ruta) {
+    if (!ruta || !Array.isArray(ruta.callesOffline)) return;
+    ruta.callesOffline.forEach(function (calle) {
+      const principal = /^(motorway|trunk|primary|secondary|tertiary)$/.test(calle.tipo || '');
+      const linea = L.polyline(calle.coords, { color: principal ? '#d5d0b0' : '#8b9a9b', weight: principal ? 4 : 2.5, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(capa);
+      if (calle.nombre) linea.bindPopup(esc(calle.nombre));
     });
   }
 
@@ -816,7 +857,7 @@
       const giros = r.maniobras.filter(function (m) { return m.tipo === 'izquierda' || m.tipo === 'derecha'; }).length;
       b.innerHTML = '<span><span class="titulo">' + esc(r.nombre) + (i === plan.elegida ? ' · elegida' : '') + '</span><br><span class="meta">' + giros + ' giros</span></span>' +
         '<span style="text-align:right"><strong>' + fTiempo(r.duracion) + '</strong><br><span class="meta">' + fDist(r.distancia) + '</span></span>';
-      b.addEventListener('click', function () { plan.elegida = i; pintarAlternativas(); pintarPlan(); cont.children[i].focus(); });
+      b.addEventListener('click', function () { plan.elegida = i; prepararCallesOffline(plan.rutas[i]); pintarAlternativas(); pintarPlan(); cont.children[i].focus(); });
       cont.appendChild(b);
     });
     pintarBotonIniciar();
@@ -827,12 +868,22 @@
     $('nota-origen-mapa').textContent = plan.origenTipo === 'gps'
       ? 'Pin blanco: tu ubicación obtenida por GPS.'
       : 'Pin blanco: punto de prueba en Parque Kennedy, no tu ubicación actual. Elige «Mi ubicación (GPS)» para cambiarlo.';
+    if (!sistema.enLinea && plan.elegida < 0) {
+      $('nota-mapa-plan').hidden = false;
+      $('nota-mapa-plan').textContent = 'Sin conexión: aún no hay una ruta seleccionada con calles guardadas. Calcula la ruta cuando tengas internet antes de salir.';
+    } else if (!sistema.enLinea && plan.elegida >= 0) {
+      $('nota-mapa-plan').hidden = false;
+      $('nota-mapa-plan').textContent = Array.isArray(plan.rutas[plan.elegida].callesOffline)
+        ? 'Vista offline con calles reales guardadas alrededor de esta ruta.'
+        : 'Este recorrido no tiene calles guardadas offline. Conéctate y vuelve a calcularlo antes de salir.';
+    } else if (mapaPlan.haptirideTiles.disponibles()) $('nota-mapa-plan').hidden = true;
     capaPlan.clearLayers();
+    if (!mapaPlan.haptirideTiles.disponibles() && plan.elegida >= 0) dibujarCallesOffline(capaPlan, plan.rutas[plan.elegida]);
     L.marker(plan.origen, { icon: icono('marcador-punto marcador-punto--origen'), title: 'Origen', keyboard: false }).addTo(capaPlan);
     if (plan.destino) L.marker(plan.destino.coords, { icon: icono('marcador-punto marcador-punto--destino'), title: 'Destino', keyboard: false }).addTo(capaPlan);
     plan.rutas.forEach(function (r, i) {
       if (i === plan.elegida) return;
-      L.polyline(r.coords, { color: '#7d8a92', weight: 5, opacity: .7 }).on('click', function () { plan.elegida = i; pintarAlternativas(); pintarPlan(); }).addTo(capaPlan);
+      L.polyline(r.coords, { color: '#7d8a92', weight: 5, opacity: .7 }).on('click', function () { plan.elegida = i; prepararCallesOffline(plan.rutas[i]); pintarAlternativas(); pintarPlan(); }).addTo(capaPlan);
     });
     if (plan.elegida >= 0) {
       const r = plan.rutas[plan.elegida];
@@ -959,6 +1010,7 @@
       if (recorrido) {
         capaNav.clearLayers();
         marcadorBici = null;
+        if (!mapaNav.haptirideTiles.disponibles()) dibujarCallesOffline(capaNav, recorrido.ruta);
         lineaNav = L.polyline(recorrido.ruta.coords, { color: '#B6F567', weight: 7 }).addTo(capaNav);
         L.marker(recorrido.ruta.coords[recorrido.ruta.coords.length - 1], { icon: icono('marcador-punto marcador-punto--destino'), keyboard: false, title: 'Destino' }).addTo(capaNav);
         if (recorrido.modo === 'simulacion' || recorrido.ultimoFix) marcadorBici = L.marker(recorrido.pos, { icon: icono('marcador-bici'), keyboard: false, title: 'Tu posición' }).addTo(capaNav);
@@ -1183,8 +1235,8 @@
       if (mapaNav && mapaNav.haptirideTiles.disponibles() && !$('vista-navegacion').hidden) mapaNav.panTo(r.pos, { animate: false });
     }
     $('nota-mapa-respaldo').textContent = r.modo === 'gps' && !r.ultimoFix
-      ? 'Mapa base no disponible. Se muestra la ruta almacenada y el destino; esperando una posición GPS fiable.'
-      : 'Mapa base no disponible. Se muestra la ruta real almacenada, tu posición recibida y el destino.';
+      ? (Array.isArray(r.ruta.callesOffline) ? 'Mapa offline con calles reales guardadas cerca de la ruta; esperando una posición GPS fiable.' : 'No hay mapa base ni calles guardadas para este recorrido. La ruta queda visible; para tener calles offline, prepara una ruta real con conexión antes del viaje.')
+      : (Array.isArray(r.ruta.callesOffline) ? 'Mapa offline con calles reales cercanas, trazado, posición GPS y destino.' : 'No hay calles guardadas para este recorrido. Se conserva el trazado, la última posición y el destino.');
     // Capa del modo sin mirar
     $('sm-flecha').textContent = $('maniobra-flecha').textContent;
     $('sm-dist').textContent = $('maniobra-dist').textContent;
@@ -1341,6 +1393,10 @@
   function alPerderConexion() {
     if (mapaPlan) mapaPlan.haptirideTiles.actualizar(false);
     if (mapaNav) mapaNav.haptirideTiles.actualizar(false);
+    if (mapaPlan && location.hash === '#mapa') pintarPlan();
+    if (mapaNav && recorrido && location.hash === '#navegacion') iniciarMapaNav();
+    if (mapaPlan && location.hash === '#mapa') pintarPlan();
+    if (mapaNav && recorrido && location.hash === '#navegacion') iniciarMapaNav();
     pintarConexion();
     if (recorrido && recorrido.desviado) pintarAvisoDesvio();
     if (recorrido && !recorrido.llegado) registrar('Conexión', 'Sin internet; continúa la ruta almacenada con GPS fiable');

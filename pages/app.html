@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#0B1216">
   <link rel="icon" href="../favicon.ico">
   <link rel="stylesheet" href="../css/leaflet.css">
-  <link rel="stylesheet" href="../css/styles.css?v=15">
+  <link rel="stylesheet" href="../css/styles.css?v=16">
 </head>
 <body>
   <a class="saltar" href="#app-principal">Saltar al contenido</a>
@@ -73,7 +73,7 @@
           <div class="tarjeta">
             <div class="campo">
               <span style="font-weight:600">Origen</span>
-              <div class="segmentado" role="group" aria-label="Origen del recorrido">
+              <div class="segmentado segmentado--origen" role="group" aria-label="Origen del recorrido">
                 <button type="button" data-origen="demo" aria-pressed="true">Punto de prueba</button>
                 <button type="button" data-origen="gps" aria-pressed="false">Mi ubicación (GPS)</button>
               </div>
@@ -95,6 +95,7 @@
           <div id="error-ruta" role="alert"></div>
 
           <div class="mapa" id="mapa-plan" aria-label="Vista previa del recorrido en el mapa"></div>
+          <p class="aviso-mapa-offline" id="nota-mapa-plan" role="status" aria-live="polite" hidden></p>
           <p class="ayuda" id="nota-origen-mapa">Pin blanco: punto de prueba en Parque Kennedy, no tu ubicación actual. Elige «Mi ubicación (GPS)» para cambiarlo.</p>
 
           <div id="bloque-alternativas" hidden>
@@ -308,7 +309,7 @@
   <script src="../js/vendor/leaflet.js"></script>
   <script src="../js/senales.js?v=10"></script>
   <script src="../js/recorrido-store.js?v=1"></script>
-  <script src="../js/app.js?v=15"></script>
+  <script src="../js/app.js?v=16"></script>
   <script src="../js/text-size.js?v=1"></script>
   <script src="../js/skip-link.js?v=1"></script>
   <script src="../js/offline-shell.js?v=1"></script>
