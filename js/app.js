@@ -782,6 +782,7 @@
     const margen = 0.0012;
     const caja = (Math.min.apply(null, lats) - margen) + ',' + (Math.min.apply(null, lngs) - margen) + ',' + (Math.max.apply(null, lats) + margen) + ',' + (Math.max.apply(null, lngs) + margen);
     const consulta = '[out:json][timeout:25];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|cycleway|track|path|pedestrian|footway)$"](' + caja + '););out geom;';
+    ruta.callesOfflineEstado = 'cargando';
     $('nota-mapa-plan').hidden = false;
     $('nota-mapa-plan').textContent = 'Guardando calles reales cercanas a la ruta para uso sin conexión…';
     fetch(URL_CALLES, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8', 'Accept': 'application/json' }, body: 'data=' + encodeURIComponent(consulta) })
@@ -791,11 +792,13 @@
         ruta.callesOffline = data.elements.filter(function (e) { return e.type === 'way' && Array.isArray(e.geometry) && e.geometry.length > 1; }).map(function (e) {
           return { coords: e.geometry.map(function (p) { return [p.lat, p.lon]; }), tipo: e.tags && e.tags.highway, nombre: e.tags && e.tags.name || '' };
         });
+        ruta.callesOfflineEstado = 'lista';
         if (mapaPlan) pintarPlan();
         $('nota-mapa-plan').hidden = false;
         $('nota-mapa-plan').textContent = 'Calles reales guardadas para el corredor de esta ruta. No incluye cartografía fuera de la zona próxima al recorrido.';
         if (recorrido && recorrido.ruta === ruta) persistirRecorrido(true);
       }).catch(function () {
+        ruta.callesOfflineEstado = 'error';
         $('nota-mapa-plan').hidden = false;
         $('nota-mapa-plan').textContent = 'No se pudieron guardar las calles offline. Vuelve a calcular esta ruta con conexión antes de salir.';
       });
@@ -876,6 +879,14 @@
       $('nota-mapa-plan').textContent = Array.isArray(plan.rutas[plan.elegida].callesOffline)
         ? 'Vista offline con calles reales guardadas alrededor de esta ruta.'
         : 'Este recorrido no tiene calles guardadas offline. Conéctate y vuelve a calcularlo antes de salir.';
+    } else if (plan.elegida >= 0 && plan.rutas[plan.elegida].callesOfflineEstado) {
+      $('nota-mapa-plan').hidden = false;
+      const estadoCalles = plan.rutas[plan.elegida].callesOfflineEstado;
+      $('nota-mapa-plan').textContent = estadoCalles === 'cargando'
+        ? 'Guardando calles reales cercanas a la ruta para uso sin conexión…'
+        : estadoCalles === 'lista'
+          ? 'Calles reales guardadas para el corredor de esta ruta. No incluye cartografía fuera de la zona próxima al recorrido.'
+          : 'No se pudieron guardar las calles offline. Vuelve a calcular esta ruta con conexión antes de salir.';
     } else if (mapaPlan.haptirideTiles.disponibles()) $('nota-mapa-plan').hidden = true;
     capaPlan.clearLayers();
     if (!mapaPlan.haptirideTiles.disponibles() && plan.elegida >= 0) dibujarCallesOffline(capaPlan, plan.rutas[plan.elegida]);

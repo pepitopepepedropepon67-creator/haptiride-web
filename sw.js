@@ -1,4 +1,4 @@
-const cacheName = 'haptiride-recorrido-v6';
+const cacheName = 'haptiride-recorrido-v7';
 const appAssets = [
   './', './index.html', './pages/index.html', './pages/app.html',
   './css/styles.css', './css/leaflet.css', './js/vendor/leaflet.js',
